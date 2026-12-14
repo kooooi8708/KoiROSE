@@ -1,3 +1,5 @@
+import 'locales.dart';
+
 import 'dart:convert';
 
 import 'remarks.dart';
@@ -14,12 +16,10 @@ class ForgePreview {
 class ForgeAdapter {
   static const fileName = 'roamingConfig.json';
   static const maxUnits = 2000000;
-  static const accessHint =
-      'Windows 扩展无权读取浏览器目录，Android 应用沙箱隔离了浏览器数据。请粘贴含 userRemark 的 JSON，或用离线工具选择配置文件并复制结果。';
   static final _tokens = RegExp(r'"(?:[^"\\]|\\.)*"\s*:?|[{}\[\]]');
 
   static String decodeFile(List<int> bytes) {
-    if (bytes.length > maxUnits * 4) throw const FormatException('配置文件过大。');
+    if (bytes.length > maxUnits * 4) throw FormatException(remarkText('large'));
     return utf8.decode(bytes);
   }
 
@@ -35,23 +35,22 @@ class ForgeAdapter {
       } else if (part.endsWith(':')) {
         final key = jsonDecode(part.substring(0, part.length - 1)) as String;
         if (!stack.last.add(key))
-          throw const FormatException('JSON 包含重复键，请核对 UID。');
+          throw FormatException(remarkText('duplicate'));
       }
     }
   }
 
   static ForgePreview preview(String source, Iterable<UserRemark> current) {
-    if (source.length > maxUnits)
-      throw const FormatException('配置过大，请只导出 userRemark。');
+    if (source.length > maxUnits) throw FormatException(remarkText('reduce'));
     if (source.startsWith('\ufeff')) source = source.substring(1);
     dynamic root;
     try {
       root = jsonDecode(source);
     } on FormatException {
-      throw const FormatException('JSON 格式错误，请检查文件内容。');
+      throw FormatException(remarkText('syntax'));
     }
     if (root is! Map || root['userRemark'] is! Map)
-      throw const FormatException('未找到 userRemark 对象，请使用旧版漫游配置。');
+      throw FormatException(remarkText('missing'));
     _checkKeys(source);
     final notes = root['userRemark'] as Map;
     final seen = <String>{};

@@ -1,3 +1,5 @@
+import 'locales.dart';
+
 import 'dart:convert';
 
 // JSOBin short strings use UTF-8 byte lengths with the high stop bit set.
@@ -10,7 +12,7 @@ String configRequest(String id) {
         ? 'syncConfigRQ'
         : id;
     final data = utf8.encode(value);
-    if (data.length > 127) throw const FormatException('请求标识过长');
+    if (data.length > 127) throw FormatException(remarkText('longId'));
     bytes.add(128 + key.length);
     bytes.addAll(key.codeUnits);
     bytes.add(3);
@@ -28,7 +30,7 @@ class ForgeReader {
   final refs = <Object?>[];
   ForgeReader(this.bytes);
   int byte() {
-    if (pos >= bytes.length) throw const FormatException('数据截断');
+    if (pos >= bytes.length) throw FormatException(remarkText('truncated'));
     return bytes[pos++];
   }
 
@@ -39,13 +41,13 @@ class ForgeReader {
       value += (b % 128) << shift;
       if (b >= 128) return value;
     }
-    throw const FormatException('长度无效');
+    throw FormatException(remarkText('length'));
   }
 
   String string() {
     final length = vint();
     final end = pos + length;
-    if (end > bytes.length) throw const FormatException('文本截断');
+    if (end > bytes.length) throw FormatException(remarkText('text'));
     final result = utf8.decode(bytes.sublist(pos, end));
     pos = end;
     return result;
@@ -53,7 +55,7 @@ class ForgeReader {
 
   Object? read(int depth) {
     if (depth > 48 || refs.length > 60000)
-      throw const FormatException('配置层数或节点过多');
+      throw FormatException(remarkText('depth'));
     final kind = byte();
     final index = refs.length;
     refs.add(null);
@@ -65,7 +67,7 @@ class ForgeReader {
       final count = vint();
       for (int i = 0; i < count; i++) {
         final name = string();
-        if (map.containsKey(name)) throw const FormatException('重复字段');
+        if (map.containsKey(name)) throw FormatException(remarkText('field'));
         map[name] = read(depth + 1);
       }
       value = map;
@@ -76,14 +78,14 @@ class ForgeReader {
       byte();
     } else if (kind == 14) {
       final ref = vint();
-      if (ref >= index) throw const FormatException('引用无效');
+      if (ref >= index) throw FormatException(remarkText('reference'));
       value = refs[ref];
     } else if (kind == 1) {
       vint();
     } else if (kind == 2) {
       pos += 8;
     } else if (kind != 7 && kind != 8 && kind != 9 && kind != 11) {
-      throw const FormatException('不支持的配置类型');
+      throw FormatException(remarkText('type'));
     }
     refs[index] = value;
     return value;
@@ -101,7 +103,7 @@ String? extractNotes(String body, String id) {
     return null;
   final config = root['storageObject'];
   if (config is! Map || config['userRemark'] is! Map)
-    throw const FormatException('旧端回复中没有备注表');
+    throw FormatException(remarkText('table'));
   final notes = <String, String>{};
   final entries = config['userRemark'] as Map;
   for (final k in entries.keys) {
@@ -157,7 +159,7 @@ class Inbox {
           (group.parts.containsKey(i) && group.parts[i] != part))
         throw const FormatException();
       group.parts[i] = part;
-      progress = '已收分片 ${group.parts.length}/$n';
+      progress = remarkText('progress', ['${group.parts.length}', '$n']);
       if (group.parts.length < n) return null;
       final chunks = <String>[];
       for (int j = 0; j < n; j++) {
@@ -168,7 +170,7 @@ class Inbox {
       progress = '';
       return extractNotes(chunks.join(''), id);
     } catch (_) {
-      issue = '检测到无法解析的旧版消息，请改用 JSON。';
+      issue = remarkText('packet');
       return null;
     }
   }

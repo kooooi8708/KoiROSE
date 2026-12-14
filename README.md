@@ -27,6 +27,7 @@
 | [`packages/rose_ext/`](packages/rose_ext/) | KoiROSE 公开扩展接口 SDK（`RosePlugin`、`RoseContext`、钩子 `Hooks` / `Tunables`、资源 `RoseAssets`、管线、插槽、权限与 UI 组件原语） |
 | [`tool/rosex.dart`](tool/rosex.dart) | 扩展脚手架、`.rosex` 字节码打包与订阅源签名工具（`rosex` CLI） |
 | [`examples/extensions/user_notes/`](examples/extensions/user_notes/) | SDK 1.2 示例：**用户备注**（`example.user_notes`），演示 `look.user` 别名、`menu.user` 菜单追加、`list.profileSections` 与 `ctx.invalidate` |
+| [`examples/extensions/user_remarks/`](examples/extensions/user_remarks/) | **KoiRemark 用户备注**（`koi.remark`），与 `user_notes` 同样使用 `ui.decorate`，另提供备注管理、JSON 导入导出、iiroseForge 迁移与备份恢复 |
 | [`examples/extensions/icon_theme/`](examples/extensions/icon_theme/) | SDK 1.2 示例：**图标主题**（`example.icon_theme`），演示 `assets/` 打包字体、`look.icon` 替换字形与 `look.theme` 种子色 |
 | [`examples/extensions/device_fixes/`](examples/extensions/device_fixes/) | SDK 1.2 示例：**机型适配**（`example.device_fixes`），演示 `host.device`、可选钩子 `?`、`ctx.tune` 平台参数与 `service.nowPlaying` 拦截 |
 | [`examples/extensions/keyword_highlight/`](examples/extensions/keyword_highlight/) | 示例模块：**关键词高亮**（`example.highlight`），演示声明式设置、事件管线、消息渲染、快捷键与事件监听 |

@@ -1,3 +1,5 @@
+import 'locales.dart';
+
 import 'dart:convert';
 
 const int maxRemarks = 1000;
@@ -61,25 +63,25 @@ String encodeRemarks(Map<String, UserRemark> remarks) {
 
 Map<String, UserRemark> decodeRemarks(String source) {
   if (source.length > _maxJsonUnits) {
-    throw const FormatException('JSON 文本过长。');
+    throw FormatException(remarkText('tooLong'));
   }
   final Object? decoded = jsonDecode(source);
   if (decoded is! Map ||
       decoded['format'] != _format ||
       decoded['version'] is! int ||
       decoded['version'] != 1) {
-    throw const FormatException('需要用户昵称备注扩展导出的第 1 版 JSON。');
+    throw FormatException(remarkText('version'));
   }
   final Object? rows = decoded['remarks'];
   if (rows is! List || rows.length > maxRemarks) {
-    throw const FormatException('备注列表无效，最多可存储 1000 条。');
+    throw FormatException(remarkText('rows'));
   }
 
   final result = <String, UserRemark>{};
   for (var i = 0; i < rows.length; i++) {
     final Object? row = rows[i];
     if (row is! Map) {
-      throw FormatException('第 ${i + 1} 条备注的格式无效。');
+      throw FormatException(remarkText('row', ['${i + 1}']));
     }
     final Object? uid = row['uid'];
     final Object? rawRemark = row['remark'];
@@ -90,10 +92,10 @@ Map<String, UserRemark> decodeRemarks(String source) {
         !validRemark(rawRemark.trim()) ||
         rawName is! String ||
         rawName != rememberName(rawName)) {
-      throw FormatException('第 ${i + 1} 条备注的 UID、备注或原昵称无效。');
+      throw FormatException(remarkText('rowData', ['${i + 1}']));
     }
     if (result.containsKey(uid)) {
-      throw FormatException('第 ${i + 1} 条备注使用了重复的 UID。');
+      throw FormatException(remarkText('rowUid', ['${i + 1}']));
     }
     result[uid] = UserRemark(uid, rawRemark.trim(), rawName);
   }
@@ -113,10 +115,10 @@ AccountBook readBook(String raw) {
       data.length != 3 ||
       data['remarks'] is! Map ||
       data['names'] is! Map)
-    throw const FormatException('无效备注簿');
+    throw FormatException(remarkText('book'));
   final mode = data['mode'];
   if (mode is! int || mode < 0 || mode > 2)
-    throw const FormatException('无效显示模式');
+    throw FormatException(remarkText('mode'));
   final names = data['names'] as Map;
   final notes = data['remarks'] as Map;
   final rows = <String, UserRemark>{};
@@ -129,7 +131,7 @@ AccountBook readBook(String raw) {
         text.isEmpty ||
         text.length > 200 ||
         name is! String)
-      throw const FormatException('无效备注记录');
+      throw FormatException(remarkText('record'));
     rows[key] = UserRemark(key, text, name);
   }
   return AccountBook(rows, mode);

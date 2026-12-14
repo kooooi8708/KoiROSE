@@ -1,3 +1,5 @@
+import 'locales.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:rose_ext/rose_ext.dart';
 
@@ -11,6 +13,10 @@ class RemarksStore extends ChangeNotifier {
   String get migrationBackupKey => 'beforeImport:$owner';
   String get originalKey => 'beforeUpgrade120:$owner';
   int mode = 0;
+  void refreshLabels() {
+    if (_active) notifyListeners();
+  }
+
   RemarksStore(this._storage, this.owner, this.currentOwner) {
     if (!validUid(owner)) return;
     try {
@@ -54,15 +60,15 @@ class RemarksStore extends ChangeNotifier {
   }) async {
     final error = _writeError();
     if (error != null) return error;
-    if (!validUid(uid)) return '此用户没有可用的 UID。';
-    if (_remarks[uid] != previous) return '这条备注已更新，请重新打开编辑。';
+    if (!validUid(uid)) return remarkText('noUid');
+    if (_remarks[uid] != previous) return remarkText('stale');
 
     final text = remark.trim();
     final updated = Map<String, UserRemark>.of(_remarks);
     if (text.isEmpty) {
       updated.remove(uid);
     } else {
-      if (!validRemark(text)) return '请输入一行简短的备注。';
+      if (!validRemark(text)) return remarkText('short');
       updated[uid] = UserRemark(uid, text, rememberName(originalName));
     }
     return await _commit(updated);
@@ -85,13 +91,13 @@ class RemarksStore extends ChangeNotifier {
   Future<String?> migrate(ForgePreview plan, String expected) async {
     final error = _writeError();
     if (error != null) return error;
-    if (expected != exportJson()) return '备注已变化，请重新预览。';
+    if (expected != exportJson()) return remarkText('review');
     final updated = Map<String, UserRemark>.of(_remarks);
     for (final row in plan.additions.values) {
-      if (updated.containsKey(row.uid)) return '备注已变化，请重新预览。';
+      if (updated.containsKey(row.uid)) return remarkText('review');
       updated[row.uid] = row;
     }
-    if (updated.length == _remarks.length) return '没有新增备注。';
+    if (updated.length == _remarks.length) return remarkText('none');
     return await _commit(updated, backup: true);
   }
 
@@ -106,15 +112,15 @@ class RemarksStore extends ChangeNotifier {
     final error = _writeError();
     if (error != null) return error;
     if (expected != exportJson() || selected != backupJson(original))
-      return '备注或备份已变化，请重试。';
+      return remarkText('staleBackup');
     final old = readBook(selected);
     return await _commit(old.rows, newMode: old.mode);
   }
 
   String? _writeError() {
-    if (!active) return '账号已变化或扩展已停用。';
-    if (loadFailed) return '本地备注读取失败，已暂停写入以保留原数据。';
-    if (_saving) return '正在保存，请稍后重试。';
+    if (!active) return remarkText('disabled');
+    if (loadFailed) return remarkText('protected');
+    if (_saving) return remarkText('busy');
     return null;
   }
 
@@ -124,37 +130,37 @@ class RemarksStore extends ChangeNotifier {
     int? newMode,
   }) async {
     if (updated.length > maxRemarks && updated.length > _remarks.length)
-      return '最多可存储 1000 条备注。';
+      return remarkText('maximum');
     _saving = true;
     try {
       final encoded = writeBook(updated, newMode ?? mode);
-      if (encoded.length > 1000000) return '备注已达到容量上限。';
+      if (encoded.length > 1000000) return remarkText('full');
       if (_saved != null && _storage.get<Object?>(originalKey) == null) {
         await _storage.set(originalKey, _saved);
         if (!active || _storage.get<Object?>(originalKey) != _saved)
-          return '升级备份校验失败，已停止写入。';
+          return remarkText('snapshotError');
       }
       if (_storage.get<Object?>(remarksStorageKey) != _saved)
-        return '本机数据已变化，请重新加载扩展。';
+        return remarkText('reload');
       if (backup) {
         final previous = _saved ?? writeBook(_remarks, mode);
         try {
           await _storage.set(migrationBackupKey, previous);
-          if (!active) return '账号已变化或扩展已停用。';
-          if (backupJson() != previous) return '备份校验失败，已取消导入。';
+          if (!active) return remarkText('disabled');
+          if (backupJson() != previous) return remarkText('verify');
         } catch (_) {
-          return '备份失败，已取消导入。请检查存储空间。';
+          return remarkText('space');
         }
         if (_storage.get<Object?>(remarksStorageKey) != _saved)
-          return '数据已变化，已取消导入。';
+          return remarkText('changed');
       }
       await _storage.set(remarksStorageKey, encoded);
       _saved = encoded;
-      if (!active) return '账号已变化或扩展已停用。';
+      if (!active) return remarkText('disabled');
       _remarks = updated;
       mode = newMode ?? mode;
     } catch (_) {
-      return '备注写入失败，请重试。';
+      return remarkText('write');
     } finally {
       _saving = false;
     }

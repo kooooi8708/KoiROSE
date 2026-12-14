@@ -1,6 +1,6 @@
 name: koirose_user_remarks
 description: Local UID-based user remarks for the KoiROSE extension SDK.
-version: 1.2.0
+version: 1.2.1
 publish_to: none
 
 environment:
@@ -10,7 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   rose_ext:
-    path: ../../packages/rose_ext
+    path: ../../../packages/rose_ext
 
 dev_dependencies:
   flutter_test:

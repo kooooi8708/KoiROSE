@@ -1,0 +1,56 @@
+{
+  "id": "koi.remark",
+  "name": "用户备注",
+  "version": "1.2.1",
+  "api": "^1.2.0",
+  "description": "按 UID 在本机显示备注昵称，支持用户菜单、资料卡、备注管理和旧版迁移。",
+  "author": "Community",
+  "icon": "label",
+  "entry": "plugin.evc",
+  "platforms": [
+    "windows",
+    "android"
+  ],
+  "permissions": [
+    "message.read",
+    "message.send",
+    "room.read",
+    "user.read",
+    "clipboard.write",
+    "ui.decorate"
+  ],
+  "netHosts": [],
+  "contributes": {
+    "pipelines": [
+      "event"
+    ],
+    "slots": [
+      "message.actions",
+      "palette.commands",
+      "settings.pages",
+      "locales"
+    ],
+    "commands": [
+      "remarks.manage"
+    ],
+    "hooks": [
+      "look.user",
+      "menu.user?",
+      "list.profileSections?"
+    ]
+  },
+  "locales": {
+    "zh_TW": {
+      "用户备注": "使用者備註",
+      "管理用户备注": "管理使用者備註",
+      "设置备注": "設定備註",
+      "按 UID 在本机显示备注昵称，支持用户菜单、资料卡、备注管理和旧版迁移。": "以 UID 在本機顯示備註暱稱，支援使用者選單、個人資料卡、備註管理及舊版移轉。"
+    },
+    "en_US": {
+      "用户备注": "User Remarks",
+      "管理用户备注": "Manage remarks",
+      "设置备注": "Set remark",
+      "按 UID 在本机显示备注昵称，支持用户菜单、资料卡、备注管理和旧版迁移。": "Show local remarks by UID, edit from profiles and menus, and import legacy remarks."
+    }
+  }
+}

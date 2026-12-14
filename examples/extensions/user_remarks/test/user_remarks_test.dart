@@ -486,7 +486,24 @@ class TestUi implements UiHost {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class TestI18n implements I18nHost {
+  final controller = StreamController<String>.broadcast(sync: true);
+  @override
+  String localeCode = 'zh_CN';
+  @override
+  Stream<String> get changes => controller.stream;
+  void change(String code) {
+    localeCode = code;
+    controller.add(code);
+  }
+
+  @override
+  String tr(String key, [Map<String, String>? params]) => key;
+}
+
 class TestHost implements RoseHost {
+  @override
+  final TestI18n i18n = TestI18n();
   @override
   final TestStorage storage = TestStorage();
   @override
@@ -511,10 +528,13 @@ class TestSlots implements RoseSlots {
     T contribution, {
     int order = 0,
   }) {
-    if (_values.containsKey(key.name))
-      throw StateError('Duplicate slot: ${key.name}');
-    _values[key.name] = contribution;
-    return bag.addCallback(() => _values.remove(key.name));
+    final slotName = contribution is LocalePackContribution
+        ? 'locales.${contribution.localeCode}'
+        : key.name;
+    if (_values.containsKey(slotName))
+      throw StateError('Duplicate slot: ${slotName}');
+    _values[slotName] = contribution;
+    return bag.addCallback(() => _values.remove(slotName));
   }
 
   T value<T extends Object>(SlotKey<T> key) => _values[key.name] as T;
