@@ -2,8 +2,12 @@ import 'package:flutter/foundation.dart';
 import 'package:rose_ext/rose_ext.dart';
 
 import 'remarks.dart';
+import 'forge_adapter.dart';
 
 const String remarksStorageKey = 'remarks.v1';
+
+// New plugin-owned slot. Never write to the Forge file or browser storage.
+const String migrationBackupKey = 'remarks.backup.beforeImport.v1';
 
 class RemarksStore extends ChangeNotifier {
   RemarksStore(this._storage) {
@@ -12,6 +16,7 @@ class RemarksStore extends ChangeNotifier {
       if (raw != null) {
         if (raw is! String) throw const FormatException('Unexpected type');
         _remarks = decodeRemarks(raw);
+        _saved = raw;
       }
     } catch (_) {
       loadFailed = true;
@@ -20,6 +25,7 @@ class RemarksStore extends ChangeNotifier {
 
   final StorageHost _storage;
   Map<String, UserRemark> _remarks = <String, UserRemark>{};
+  String? _saved;
   bool _active = true;
   bool _saving = false;
   bool loadFailed = false;
@@ -57,7 +63,36 @@ class RemarksStore extends ChangeNotifier {
     if (error != null) return error;
     final updated = Map<String, UserRemark>.of(_remarks);
     updated.addAll(imported);
-    return await _commit(updated);
+    return await _commit(updated, backup: true);
+  }
+
+  Future<String?> readPrivateCopy() async {
+    final bytes = await _storage.readFile(ForgeAdapter.fileName);
+    if (bytes == null) return null;
+    return ForgeAdapter.decodeFile(bytes);
+  }
+
+  Future<String?> migrate(ForgePreview plan, String expected) async {
+    final error = _writeError();
+    if (error != null) return error;
+    if (expected != exportJson()) return '备注已变化，请重新预览。';
+    final updated = Map<String, UserRemark>.of(_remarks);
+    for (final row in plan.additions.values) {
+      if (updated.containsKey(row.uid)) return '备注已变化，请重新预览。';
+      updated[row.uid] = row;
+    }
+    if (updated.length == _remarks.length) return '没有新增备注。';
+    return await _commit(updated, backup: true);
+  }
+
+  String? backupJson() => _storage.get<String>(migrationBackupKey);
+
+  Future<String?> restore(String selected, String expected) async {
+    final error = _writeError();
+    if (error != null) return error;
+    if (expected != exportJson() || selected != backupJson())
+      return '备注或备份已变化，请重试。';
+    return await _commit(decodeRemarks(selected));
   }
 
   String? _writeError() {
@@ -67,11 +102,30 @@ class RemarksStore extends ChangeNotifier {
     return null;
   }
 
-  Future<String?> _commit(Map<String, UserRemark> updated) async {
+  Future<String?> _commit(
+    Map<String, UserRemark> updated, {
+    bool backup = false,
+  }) async {
     if (updated.length > maxRemarks) return '最多可存储 1000 条备注。';
     _saving = true;
     try {
-      await _storage.set(remarksStorageKey, encodeRemarks(updated));
+      final encoded = encodeRemarks(updated);
+      if (_storage.get<Object?>(remarksStorageKey) != _saved)
+        return '本机数据已变化，请重新加载扩展。';
+      if (backup) {
+        final previous = exportJson();
+        try {
+          await _storage.set(migrationBackupKey, previous);
+          if (!_active) return '扩展已停用。';
+          if (backupJson() != previous) return '备份校验失败，已取消导入。';
+        } catch (_) {
+          return '备份失败，已取消导入。请检查存储空间。';
+        }
+        if (_storage.get<Object?>(remarksStorageKey) != _saved)
+          return '数据已变化，已取消导入。';
+      }
+      await _storage.set(remarksStorageKey, encoded);
+      _saved = encoded;
       if (!_active) return '扩展已停用。';
       _remarks = updated;
     } catch (_) {

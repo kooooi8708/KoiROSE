@@ -2,7 +2,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:rose_ext/rose_ext.dart';
-import 'package:rose_ext/ui.dart';
 
 import 'remarks.dart';
 import 'store.dart';
@@ -15,8 +14,8 @@ class UserRemarksPlugin implements RosePlugin {
   PluginManifest get manifest => const PluginManifest(
     id: 'community.user-remarks',
     name: '用户昵称备注',
-    version: '1.0.0',
-    api: '^1.1.0',
+    version: '1.2.0-beta.2',
+    api: '^1.2.0',
   );
 
   @override
@@ -60,46 +59,88 @@ class UserRemarksPlugin implements RosePlugin {
       ),
     );
 
-    ctx.slots.add(
-      Slots.messageBody,
-      MessageBodyContribution(
-        id: 'sender-remark',
-        build: (BuildContext context, RoseMessageRef message, Widget child) {
-          if (!store.active || !validUid(message.senderUid)) return child;
-          return ListenableBuilder(
+    ctx.hook(Hooks.userLook, (RoseUser user, next) {
+      final look = next(user);
+      final row = store.find(user.uid);
+      if (!store.active || row == null) return look;
+      return look.copyWith(name: row.remark, isAlias: true);
+    });
+
+    ctx.hook(Hooks.userMenu, (UserMenuContext menu, next) {
+      final items = next(menu);
+      final user = menu.user;
+      if (!store.active || !validUid(user.uid)) return items;
+      return [
+        ...items,
+        MenuEntry(
+          id: 'edit-remark',
+          label: store.find(user.uid) == null ? '设置备注' : '修改备注',
+          visual: RoseVisual.glyph(RoseIcons.edit),
+          run: (BuildContext? context) async {
+            if (context != null && store.active) {
+              await showRemarkEditor(
+                context,
+                ctx.host,
+                store,
+                user.uid,
+                user.name,
+              );
+            }
+          },
+        ),
+      ];
+    });
+
+    ctx.hook(Hooks.profileSections, (RoseUser user, next) {
+      final sections = next(user);
+      if (!store.active || !validUid(user.uid)) return sections;
+      return [
+        ...sections,
+        ProfileSection(
+          id: 'local-remark',
+          title: '本机备注',
+          build: (BuildContext context) => ListenableBuilder(
             listenable: store,
-            child: child,
-            builder: (BuildContext rowContext, Widget? original) {
-              final remark = store.find(message.senderUid);
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  if (remark == null)
-                    const SizedBox.shrink()
-                  else
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 2),
-                      child: Text(
-                        remark.remark,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: RoseTheme.colorsOf(rowContext)
-                              .onSurfaceVariant,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
+            builder: (BuildContext inner, Widget? child) {
+              if (!store.active) return const SizedBox.shrink();
+              final row = store.find(user.uid);
+              final original = user.name.isNotEmpty
+                  ? user.name
+                  : (row?.originalName ?? '');
+              return Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    if (row != null) Text(row.remark),
+                    Text('原昵称  ${original.isEmpty ? "未知" : original}'),
+                    TextButton(
+                      onPressed: () => showRemarkEditor(
+                        inner,
+                        ctx.host,
+                        store,
+                        user.uid,
+                        original,
                       ),
+                      child: Text(row == null ? '设置备注' : '修改备注'),
                     ),
-                  original!,
-                ],
+                  ],
+                ),
               );
             },
-          );
-        },
-      ),
-    );
+          ),
+        ),
+      ];
+    });
+
+    // Every committed change, including bulk import and restore, can affect
+    // cached looks for users outside the current room.
+    store.addListener(() {
+      if (!store.active) return;
+      ctx.invalidate(Hooks.userLook);
+      ctx.invalidate(Hooks.profileSections);
+    });
 
     ctx.slots.add(
       Slots.paletteCommands,

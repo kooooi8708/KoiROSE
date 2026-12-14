@@ -5,6 +5,8 @@ import 'package:rose_ext/rose_ext.dart';
 import 'package:rose_ext/ui.dart';
 
 import 'remarks.dart';
+import 'forge_adapter.dart';
+import 'forge_wire.dart';
 import 'store.dart';
 
 Widget guardedRemarkView(RemarksStore store, Widget child) {
@@ -90,15 +92,51 @@ class _RemarksPanelState extends State<RemarksPanel> {
     setState(() {});
   }
 
-  Future<void> _transfer(bool exporting) async {
+  Future<void> _restore() async {
+    final store = widget.store;
+    final ui = widget.host.ui;
+    try {
+      final saved = store.backupJson();
+      if (saved == null) {
+        ui.toast('还没有导入前备份。');
+        return;
+      }
+      final count = decodeRemarks(saved).length;
+      final before = store.exportJson();
+      final confirmed = await ui.confirm(
+        context,
+        title: '恢复导入前备份',
+        message:
+            '将当前 ${store.entries.length} 条备注替换为最近一次导入前的 $count 条。后续编辑会丢失，建议先导出。',
+        confirmLabel: '恢复',
+        destructive: true,
+      );
+      if (!mounted || !store.active || !confirmed) return;
+      final error = await store.restore(saved, before);
+      if (mounted && store.active) ui.toast(error ?? '已恢复导入前备份。');
+    } catch (_) {
+      if (mounted && store.active) ui.toast('备份无法读取或格式损坏，未恢复。');
+    }
+  }
+
+  Future<void> _transfer(bool exporting, {bool legacy = false}) async {
     final store = widget.store;
     if (!store.active) return;
     await widget.host.ui.showModal<void>(
       context,
-      title: exporting ? '导出备注' : '导入备注',
+      title: legacy
+          ? '从旧版导入'
+          : exporting
+          ? '导出备注'
+          : '导入备注',
       builder: (BuildContext modalContext) => guardedRemarkView(
         store,
-        _RemarkTransfer(host: widget.host, store: store, exporting: exporting),
+        _RemarkTransfer(
+          host: widget.host,
+          store: store,
+          exporting: exporting,
+          legacy: legacy,
+        ),
       ),
     );
   }
@@ -231,6 +269,14 @@ class _RemarksPanelState extends State<RemarksPanel> {
                           icon: const Icon(RoseIcons.refresh),
                           onPressed: _refresh,
                         ),
+                      TextButton(
+                        onPressed: () => _transfer(false, legacy: true),
+                        child: const Text('从旧版导入'),
+                      ),
+                      TextButton(
+                        onPressed: _restore,
+                        child: const Text('恢复备份'),
+                      ),
                       TextButton(
                         onPressed: () => _transfer(false),
                         child: const Text('导入'),
@@ -378,11 +424,13 @@ class _RemarkTransfer extends StatefulWidget {
     required this.host,
     required this.store,
     required this.exporting,
+    required this.legacy,
   });
 
   final RoseHost host;
   final RemarksStore store;
   final bool exporting;
+  final bool legacy;
 
   @override
   State<_RemarkTransfer> createState() => _RemarkTransferState();
@@ -398,6 +446,10 @@ class _RemarkTransferState extends State<_RemarkTransfer> {
   void initState() {
     super.initState();
     if (widget.exporting) _text.text = widget.store.exportJson();
+    if (widget.legacy) {
+      _working = true;
+      _detect();
+    }
   }
 
   @override
@@ -415,6 +467,161 @@ class _RemarkTransferState extends State<_RemarkTransfer> {
     });
   }
 
+  Future<void> _detect() async {
+    try {
+      final source = await widget.store.readPrivateCopy();
+      if (!mounted || !widget.store.active) return;
+      if (source == null) {
+        _showStatus('未找到 roamingConfig.json 副本。可直接选择在线拉取。', false);
+        return;
+      }
+      final preview = ForgeAdapter.preview(source, widget.store.entries);
+      // Keep unrelated Forge settings out of the editable text field.
+      _privateSource = source;
+      _showStatus('检测到配置副本，可导入 ${preview.additions.length} 条。', false);
+    } on FormatException catch (e) {
+      _showStatus('配置副本无法解析。 ${e.message}', true);
+    } catch (_) {
+      _showStatus('无法读取私有配置副本，请检查文件权限或粘贴 JSON。', true);
+    }
+  }
+
+  String? _privateSource;
+
+  Future<void> _online() async {
+    if (_working || !widget.store.active) return;
+    final host = widget.host;
+    setState(() {
+      _working = true;
+      _status = null;
+    });
+    String failure = '无法读取当前账号，请检查登录和用户资料权限。';
+    try {
+      final uid = host.user.self?.uid ?? '';
+      if (uid.isEmpty) {
+        _showStatus(failure, true);
+        return;
+      }
+      final ok = await host.ui.confirm(
+        context,
+        title: '向自己的账号发送拉取请求？',
+        message: '请保持官方客户端和 iiroseForge 同账号在线。在线旧端将通过蔷薇服务器发回完整漫游配置，可能包含其他设置并留在私信记录中。本插件仅提取备注，预览后再确认写入。',
+        confirmLabel: '发送请求',
+      );
+      if (!mounted || !widget.store.active) return;
+      if (!ok) {
+        _showStatus('已取消，未发送。', false);
+        return;
+      }
+      failure = '无法读取自己的私信，请检查消息读取授权。';
+      final seen = <String>{};
+      for (final m in host.message.recentPrivate(uid, limit: 100)) {
+        if (m.text.startsWith('iiroseForge:')) seen.add(m.text);
+      }
+      failure = '无法生成请求，请检查宿主版本。';
+      String id = '';
+      for (final b in host.crypto.randomBytes(16)) {
+        id += b.toRadixString(16).padLeft(2, '0');
+      }
+      final box = Inbox(id);
+      final request = configRequest(id);
+      if (host.user.self?.uid != uid) {
+        _showStatus('账号已变化，请重试。', true);
+        return;
+      }
+      failure = '发送失败，请检查私信发送权限、连接及频率限制。';
+      await host.message.sendPrivate(uid, request);
+      failure = '读取回复失败，请检查消息读取权限。';
+      for (int step = 0; step < 35; step++) {
+        if (!mounted || !widget.store.active) return;
+        if (host.user.self?.uid != uid) {
+          _showStatus('账号已变化，已停止拉取。', true);
+          return;
+        }
+        for (final m in host.message.recentPrivate(uid, limit: 100)) {
+          if (m.senderUid != uid || (m.peerUid != null && m.peerUid != uid))
+            continue;
+          final text = m.text;
+          if (!text.startsWith('iiroseForge:') ||
+              text == request ||
+              text.length > 8500 ||
+              !seen.add(text))
+            continue;
+          final data = box.accept(text);
+          if (data != null) {
+            await _migrate(data, uid);
+            return;
+          }
+        }
+        setState(() {
+          _status = '等待旧端回复（${35 - step} 秒） ${box.progress}';
+          _failed = false;
+        });
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      _showStatus(
+        box.progress.isNotEmpty
+            ? '${box.progress}，分片不完整，未导入。'
+            : box.issue.isNotEmpty
+            ? box.issue
+            : '未收到匹配回复。请确认旧端未被后台暂停。宿主也可能过滤自发私信，请改用 JSON。',
+        true,
+      );
+    } catch (_) {
+      _showStatus(failure, true);
+    }
+  }
+
+  Future<void> _migrate([String? online, String? owner]) async {
+    final store = widget.store;
+    try {
+      final source =
+          online ?? (_text.text.trim().isEmpty ? _privateSource : _text.text);
+      if (source == null) {
+        _showStatus('请先粘贴旧版 JSON。', true);
+        return;
+      }
+      final before = store.exportJson();
+      final preview = ForgeAdapter.preview(source, store.entries);
+      final count = preview.additions.length;
+      final stats =
+          '新增 $count 条 · 保留重复 ${preview.existing} 条 · 跳过无效 ${preview.invalid} 条';
+      if (count == 0) {
+        _showStatus(stats, false);
+        return;
+      }
+      if (store.entries.length + count > maxRemarks) {
+        _showStatus('$stats。合并超过 1000 条，请精简文件。', true);
+        return;
+      }
+      final ok = await widget.host.ui.confirm(
+        context,
+        title: '确认导入',
+        message: '$stats。保留本机同 UID 备注，自动更新最近一次导入前备份。',
+        confirmLabel: '确认导入',
+      );
+      if (!mounted || !store.active) return;
+      if (!ok) {
+        _showStatus('已取消，未修改备注。', false);
+        return;
+      }
+      if (owner != null && widget.host.user.self?.uid != owner) {
+        _showStatus('账号已变化，未导入。', true);
+        return;
+      }
+      final error = await store.migrate(preview, before);
+      if (error == null && mounted && store.active) {
+        _text.clear();
+        _privateSource = null;
+      }
+      _showStatus(error ?? '已导入 $count 条，可在备注管理中恢复备份。', error != null);
+    } on FormatException catch (e) {
+      _showStatus(e.message, true);
+    } catch (_) {
+      _showStatus('导入失败，请检查 JSON 与本机存储。', true);
+    }
+  }
+
   Future<void> _apply() async {
     if (_working || !widget.store.active) return;
     setState(() {
@@ -422,6 +629,10 @@ class _RemarkTransferState extends State<_RemarkTransfer> {
       _status = null;
     });
 
+    if (widget.legacy) {
+      await _migrate();
+      return;
+    }
     if (widget.exporting) {
       try {
         await widget.host.ui.copyText(_text.text);
@@ -456,8 +667,16 @@ class _RemarkTransferState extends State<_RemarkTransfer> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
+          if (widget.legacy)
+            FilledButton(
+              onPressed: _working ? null : _online,
+              child: const Text('自动拉取旧版备注'),
+            ),
+          if (widget.legacy) const SizedBox(height: 8),
           Text(
-            exporting
+            widget.legacy
+                ? '或手动导入 JSON。浏览器数据受系统隔离，无法直接读取。请粘贴含 userRemark 的配置。'
+                : exporting
                 ? 'JSON 包含 UID、备注和保存时的原昵称。'
                 : '粘贴导出的 JSON。同 UID 的备注将被覆盖，其余备注会保留。',
           ),
@@ -481,7 +700,13 @@ class _RemarkTransferState extends State<_RemarkTransfer> {
               ),
               FilledButton(
                 onPressed: _working ? null : _apply,
-                child: Text(exporting ? '复制 JSON' : '合并导入'),
+                child: Text(
+                  widget.legacy
+                      ? '预览导入'
+                      : exporting
+                      ? '复制 JSON'
+                      : '合并导入',
+                ),
               ),
             ],
           ),

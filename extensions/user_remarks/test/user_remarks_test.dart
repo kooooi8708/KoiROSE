@@ -10,6 +10,56 @@ import 'package:koirose_user_remarks/store.dart';
 import 'package:rose_ext/rose_ext.dart';
 
 void main() {
+  testWidgets('user menu on all surfaces and profile edit preserve real name', (
+    tester,
+  ) async {
+    final host = TestHost();
+    final ctx = TestContext(host);
+    createPlugin().activate(ctx);
+    addTearDown(ctx.dispose);
+    addTearDown(host.room.close);
+    const user = RoseUser(uid: '123', name: '小花');
+    final menu = ctx.middleware(Hooks.userMenu);
+    final sections = ctx.middleware(Hooks.profileSections);
+    final lookup = ctx.middleware(Hooks.userLook);
+    for (final surface in UserSurface.values) {
+      final items = menu(
+        UserMenuContext(user: user, surface: surface),
+        (c) => [],
+      );
+      expect(items.single.label, '设置备注');
+    }
+    final card = sections(user, (u) => []).single;
+    await tester.pumpWidget(app(Builder(builder: card.build)));
+    expect(find.text('原昵称  小花'), findsOneWidget);
+    await tester.tap(find.text('设置备注'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '花花');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('花花'), findsOneWidget);
+    expect(find.text('原昵称  小花'), findsOneWidget);
+    expect(ctx.invalidations, contains('list.profileSections'));
+    final edit = menu(
+      const UserMenuContext(user: user, surface: UserSurface.memberList),
+      (c) => [],
+    ).single;
+    expect(edit.label, '修改备注');
+    final context = tester.element(find.text('花花'));
+    unawaited(Future<void>.sync(() => edit.run(context)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '新备注');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(lookup(user, (u) => UserLook(name: u.name)).name, '新备注');
+    await tester.tap(find.text('修改备注'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除备注'));
+    await tester.pumpAndSettle();
+    expect(find.text('设置备注'), findsOneWidget);
+    expect(lookup(user, (u) => UserLook(name: u.name)).name, '小花');
+  });
+
   test('backups retain exact UIDs and reject malformed or repeated rows', () {
     final first = UserRemark('001', '同学🌹', '同名');
     final second = UserRemark('1', '同事', '同名');
@@ -130,7 +180,10 @@ void main() {
         ),
         isFalse,
       );
-      final body = ctx.slots.value<MessageBodyContribution>(Slots.messageBody);
+      expect(ctx.slots._values.containsKey(Slots.messageBody.name), isFalse);
+      final look = ctx.middleware(Hooks.userLook);
+      UserLook display(String uid) =>
+          look(RoseUser(uid: uid, name: '同名'), (u) => UserLook(name: u.name));
 
       await tester.pumpWidget(
         app(
@@ -138,8 +191,8 @@ void main() {
             builder: (context) => Column(
               children: [
                 const Text('宿主昵称'),
-                body.build(context, first.redacted(), const _Counter()),
-                body.build(context, private.redacted(), const Text('另一个发送者')),
+                const _Counter(),
+                const Text('另一个发送者'),
                 TextButton(
                   onPressed: () => action.run(
                     RoseCommandContext(context: context),
@@ -160,19 +213,25 @@ void main() {
       await tester.enterText(find.byType(TextField), '我的备注');
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
-      expect(find.text('我的备注'), findsOneWidget);
+      expect(find.text('我的备注'), findsNothing);
+      expect(display(first.senderUid).name, '我的备注');
+      expect(display(first.senderUid).isAlias, isTrue);
+      expect(display(private.senderUid).name, '同名');
+      expect(ctx.invalidations, contains('look.user'));
       expect(find.text('宿主昵称'), findsOneWidget);
       expect(find.text('点按 1'), findsOneWidget);
       expect(find.text('另一个发送者'), findsOneWidget);
 
       await tester.tap(find.text('消息菜单'));
       await tester.pumpAndSettle();
-      expect(find.text('我的备注'), findsNWidgets(2));
+      expect(find.text('我的备注'), findsOneWidget);
       await tester.tap(find.text('删除备注'));
       await tester.pumpAndSettle();
       expect(find.text('我的备注'), findsNothing);
       expect(find.text('点按 1'), findsOneWidget);
 
+      expect(display(first.senderUid).name, '同名');
+      expect(display(first.senderUid).isAlias, isFalse);
       await tester.tap(find.text('消息菜单'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '需保留');
@@ -484,6 +543,27 @@ class TestPipelines implements RosePipelines {
 
 class TestContext implements RoseContext {
   TestContext(this.host);
+  final _hooks = <String, Object>{};
+  final invalidations = <String>[];
+  @override
+  Disposable hook<I, O>(
+    Hook<I, O> hook,
+    Middleware<I, O> handler, {
+    int order = 0,
+  }) {
+    _hooks[hook.name] = handler;
+    return _bag.addCallback(() => _hooks.remove(hook.name));
+  }
+
+  Middleware<I, O> middleware<I, O>(Hook<I, O> hook) =>
+      _hooks[hook.name] as Middleware<I, O>;
+  @override
+  void invalidate(
+    Hook<Object?, Object?> hook, [
+    Iterable<Object> keys = const [],
+  ]) {
+    invalidations.add(hook.name);
+  }
 
   final _bag = DisposableBag();
   @override
