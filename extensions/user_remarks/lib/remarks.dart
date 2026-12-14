@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 const int maxRemarks = 1000;
-const int maxRemarkUnits = 128;
+const int maxRemarkUnits = 200;
 const int _maxUidUnits = 128;
 const int _maxNameUnits = 256;
 const int _maxJsonUnits = 2000000;
@@ -98,4 +98,56 @@ Map<String, UserRemark> decodeRemarks(String source) {
     result[uid] = UserRemark(uid, rawRemark.trim(), rawName);
   }
   return result;
+}
+
+// The subscription version 1.0.1 stores one JSON book per signed-in UID.
+class AccountBook {
+  final Map<String, UserRemark> rows;
+  final int mode;
+  AccountBook(this.rows, this.mode);
+}
+
+AccountBook readBook(String raw) {
+  final data = jsonDecode(raw);
+  if (data is! Map ||
+      data.length != 3 ||
+      data['remarks'] is! Map ||
+      data['names'] is! Map)
+    throw const FormatException('无效备注簿');
+  final mode = data['mode'];
+  if (mode is! int || mode < 0 || mode > 2)
+    throw const FormatException('无效显示模式');
+  final names = data['names'] as Map;
+  final notes = data['remarks'] as Map;
+  final rows = <String, UserRemark>{};
+  for (final key in notes.keys) {
+    final text = notes[key];
+    final name = names[key] ?? '';
+    if (key is! String ||
+        !validUid(key) ||
+        text is! String ||
+        text.isEmpty ||
+        text.length > 200 ||
+        name is! String)
+      throw const FormatException('无效备注记录');
+    rows[key] = UserRemark(key, text, name);
+  }
+  return AccountBook(rows, mode);
+}
+
+String writeBook(Map<String, UserRemark> rows, int mode) {
+  final notes = <String, String>{};
+  final names = <String, String>{};
+  for (final row in rows.values) {
+    notes[row.uid] = row.remark;
+    if (row.originalName.isNotEmpty) names[row.uid] = row.originalName;
+  }
+  return jsonEncode({'remarks': notes, 'names': names, 'mode': mode});
+}
+
+String aliasFor(String original, String note, int mode) {
+  if (original.isEmpty || original == note) return note;
+  if (mode == 1) return '$note（$original）';
+  if (mode == 2) return '$original（$note）';
+  return note;
 }

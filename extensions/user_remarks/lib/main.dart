@@ -12,15 +12,43 @@ RosePlugin createPlugin() => UserRemarksPlugin();
 class UserRemarksPlugin implements RosePlugin {
   @override
   PluginManifest get manifest => const PluginManifest(
-    id: 'community.user-remarks',
-    name: '用户昵称备注',
-    version: '1.2.0-beta.2',
+    id: 'koi.remark',
+    name: '用户备注',
+    version: '1.2.0',
     api: '^1.2.0',
   );
 
   @override
   void activate(RoseContext ctx) {
-    final store = RemarksStore(ctx.host.storage);
+    String account() {
+      try {
+        return ctx.host.user.self?.uid ?? '';
+      } catch (_) {
+        return '';
+      }
+    }
+
+    void refresh() {
+      ctx.invalidate(Hooks.userLook);
+      ctx.invalidate(Hooks.profileSections);
+    }
+
+    RemarksStore openBook() {
+      final book = RemarksStore(ctx.host.storage, account(), account);
+      book.addListener(() {
+        if (book.active) refresh();
+      });
+      return book;
+    }
+
+    var store = openBook();
+    ctx.every(const Duration(seconds: 1), () {
+      if (account() == store.owner) return;
+      final previous = store;
+      store = openBook();
+      previous.dispose();
+      refresh();
+    });
     ctx.own(Disposable.from(() => store.dispose()));
     final roomUpdates = ValueNotifier<int>(0);
     ctx.own(Disposable.from(() => roomUpdates.dispose()));
@@ -63,7 +91,10 @@ class UserRemarksPlugin implements RosePlugin {
       final look = next(user);
       final row = store.find(user.uid);
       if (!store.active || row == null) return look;
-      return look.copyWith(name: row.remark, isAlias: true);
+      return look.copyWith(
+        name: aliasFor(user.name, row.remark, store.mode),
+        isAlias: true,
+      );
     });
 
     ctx.hook(Hooks.userMenu, (UserMenuContext menu, next) {
@@ -134,14 +165,6 @@ class UserRemarksPlugin implements RosePlugin {
       ];
     });
 
-    // Every committed change, including bulk import and restore, can affect
-    // cached looks for users outside the current room.
-    store.addListener(() {
-      if (!store.active) return;
-      ctx.invalidate(Hooks.userLook);
-      ctx.invalidate(Hooks.profileSections);
-    });
-
     ctx.slots.add(
       Slots.paletteCommands,
       RoseCommand(
@@ -170,7 +193,7 @@ class UserRemarksPlugin implements RosePlugin {
       Slots.settingsPages,
       SettingsPageContribution(
         id: 'manage',
-        title: '用户昵称备注',
+        title: '用户备注',
         icon: RoseIcons.label,
         builder: (BuildContext context, {required bool isMobile}) =>
             guardedRemarkView(

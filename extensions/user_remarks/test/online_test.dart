@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rose_ext/rose_ext.dart';
 import 'package:koirose_user_remarks/main.dart';
 import 'package:koirose_user_remarks/forge_wire.dart';
-import 'package:koirose_user_remarks/store.dart';
 import 'package:koirose_user_remarks/remarks.dart';
 
 import 'forge_test.dart' show Host;
@@ -143,11 +142,9 @@ void main() {
       await tester.tap(find.text('自动拉取旧版备注'));
       await tester.pumpAndSettle();
       expect(host.message.sends, 1);
-      expect(host.storage.writes, [migrationBackupKey, remarksStorageKey]);
+      expect(host.storage.writes, ['beforeImport:me', 'book:me']);
       expect(
-        decodeRemarks(
-          host.storage.values[remarksStorageKey] as String,
-        )['002']?.remark,
+        readBook(host.storage.values['book:me'] as String).rows['002']?.remark,
         '甲',
       );
     },

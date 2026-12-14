@@ -17,7 +17,7 @@ Widget guardedRemarkView(RemarksStore store, Widget child) {
       if (store.active) return content!;
       return const Padding(
         padding: EdgeInsets.all(16),
-        child: Text('用户昵称备注已停用。'),
+        child: Text('请登录后重新打开，或检查账号和扩展状态。'),
       );
     },
   );
@@ -92,27 +92,27 @@ class _RemarksPanelState extends State<RemarksPanel> {
     setState(() {});
   }
 
-  Future<void> _restore() async {
+  Future<void> _restore([bool original = false]) async {
     final store = widget.store;
     final ui = widget.host.ui;
     try {
-      final saved = store.backupJson();
+      final saved = store.backupJson(original);
       if (saved == null) {
-        ui.toast('还没有导入前备份。');
+        ui.toast('当前账号暂无此备份。');
         return;
       }
-      final count = decodeRemarks(saved).length;
+      final count = readBook(saved).rows.length;
       final before = store.exportJson();
       final confirmed = await ui.confirm(
         context,
-        title: '恢复导入前备份',
+        title: original ? '恢复首次改写前快照' : '恢复导入前备份',
         message:
-            '将当前 ${store.entries.length} 条备注替换为最近一次导入前的 $count 条。后续编辑会丢失，建议先导出。',
+            '将当前 ${store.entries.length} 条备注替换为备份中的 $count 条。后续编辑会丢失，建议先导出。',
         confirmLabel: '恢复',
         destructive: true,
       );
       if (!mounted || !store.active || !confirmed) return;
-      final error = await store.restore(saved, before);
+      final error = await store.restore(saved, before, original);
       if (mounted && store.active) ui.toast(error ?? '已恢复导入前备份。');
     } catch (_) {
       if (mounted && store.active) ui.toast('备份无法读取或格式损坏，未恢复。');
@@ -253,6 +253,14 @@ class _RemarksPanelState extends State<RemarksPanel> {
                     spacing: 8,
                     runSpacing: 4,
                     children: <Widget>[
+                      TextButton(
+                        onPressed: () async {
+                          final result = await store.nextMode();
+                          if (result != null && mounted)
+                            widget.host.ui.toast(result);
+                        },
+                        child: Text(['仅备注', '备注（原昵称）', '原昵称（备注）'][store.mode]),
+                      ),
                       ChoiceChip(
                         label: const Text('已保存'),
                         selected: !_showRoom,
@@ -274,8 +282,12 @@ class _RemarksPanelState extends State<RemarksPanel> {
                         child: const Text('从旧版导入'),
                       ),
                       TextButton(
-                        onPressed: _restore,
+                        onPressed: () => _restore(),
                         child: const Text('恢复备份'),
+                      ),
+                      TextButton(
+                        onPressed: () => _restore(true),
+                        child: const Text('恢复升级快照'),
                       ),
                       TextButton(
                         onPressed: () => _transfer(false),
@@ -348,7 +360,7 @@ class _RemarkEditorState extends State<_RemarkEditor> {
     final remark = _text.text.trim();
     if (!deleting && !validRemark(remark)) {
       setState(() {
-        _error = '请输入一行非空备注，最多 128 个字符（部分表情计 2 个）。';
+        _error = '请输入一行非空备注，最多 200 个字符（部分表情计 2 个）。';
       });
       return;
     }
@@ -650,6 +662,29 @@ class _RemarkTransferState extends State<_RemarkTransfer> {
       _showStatus('无法导入。请检查 JSON 版本、字段、条数和重复的 UID。', true);
       return;
     }
+    final store = widget.store;
+    final before = store.exportJson();
+    final conflicts = imported.keys
+        .where((uid) => store.find(uid) != null)
+        .length;
+    if (conflicts > 0) {
+      final overwrite = await widget.host.ui.confirm(
+        context,
+        title: '同一 UID 的备注如何处理？',
+        message: '已有 $conflicts 条。确认将覆盖同 UID 备注，取消则不导入。',
+        confirmLabel: '覆盖已有备注',
+        destructive: true,
+      );
+      if (!mounted || !store.active) return;
+      if (before != store.exportJson()) {
+        _showStatus('备注已变化，请重试。', true);
+        return;
+      }
+      if (!overwrite) {
+        _showStatus('已取消，未导入。', false);
+        return;
+      }
+    }
     final result = await widget.store.merge(imported);
     if (result != null) {
       _showStatus(result, true);
@@ -678,7 +713,7 @@ class _RemarkTransferState extends State<_RemarkTransfer> {
                 ? '或手动导入 JSON。浏览器数据受系统隔离，无法直接读取。请粘贴含 userRemark 的配置。'
                 : exporting
                 ? 'JSON 包含 UID、备注和保存时的原昵称。'
-                : '粘贴导出的 JSON。同 UID 的备注将被覆盖，其余备注会保留。',
+                : '粘贴导出的 JSON。可导入 Beta 版导出的 JSON。遇到重复 UID 会询问是否覆盖。',
           ),
           const SizedBox(height: 8),
           TextField(

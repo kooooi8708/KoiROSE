@@ -92,7 +92,7 @@ void main() {
     'failed and concurrent writes preserve the last committed snapshot',
     () async {
       final storage = TestStorage();
-      final store = RemarksStore(storage);
+      final store = RemarksStore(storage, 'me', () => 'me');
       final pending = Completer<void>();
       storage.pending = pending;
       final saving = write(store, '001', '甲');
@@ -108,7 +108,7 @@ void main() {
       expect(await write(store, '001', '乙', previous: before), isNull);
       expect(await write(store, '001', '过期编辑', previous: before), isNotNull);
       expect(store.find('001')?.remark, '乙');
-      final restarted = RemarksStore(storage);
+      final restarted = RemarksStore(storage, 'me', () => 'me');
       expect(restarted.find('001')?.remark, '乙');
       store.dispose();
       restarted.dispose();
@@ -119,17 +119,17 @@ void main() {
     'unreadable local data survives and disabled state invalidates late writes',
     () async {
       final storage = TestStorage();
-      storage.values[remarksStorageKey] = '{bad json';
-      final damaged = RemarksStore(storage);
+      storage.values['book:me'] = '{bad json';
+      final damaged = RemarksStore(storage, 'me', () => 'me');
       expect(damaged.loadFailed, isTrue);
       expect(await write(damaged, '001', '甲'), isNotNull);
-      expect(storage.values[remarksStorageKey], '{bad json');
+      expect(storage.values['book:me'], '{bad json');
       damaged.dispose();
 
       storage.values.clear();
       final pending = Completer<void>();
       storage.pending = pending;
-      final store = RemarksStore(storage);
+      final store = RemarksStore(storage, 'me', () => 'me');
       var refreshes = 0;
       store.addListener(() => refreshes++);
       final saving = write(store, '001', '甲');
@@ -241,7 +241,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('需保留'), findsNothing);
       expect(find.text('点按 1'), findsOneWidget);
-      final restarted = RemarksStore(host.storage);
+      final restarted = RemarksStore(host.storage, 'me', () => 'me');
       expect(restarted.find('001')?.remark, '需保留');
       restarted.dispose();
     },
@@ -324,7 +324,7 @@ void main() {
       expect(find.text('设置备注'), findsOneWidget);
       ctx.dispose();
       await tester.pumpAndSettle();
-      expect(find.text('用户昵称备注已停用。'), findsWidgets);
+      expect(find.text('请登录后重新打开，或检查账号和扩展状态。'), findsWidgets);
       expect(find.text('保存'), findsNothing);
       expect(tester.takeException(), isNull);
     },
@@ -431,6 +431,9 @@ class TestRoom implements RoomHost {
 }
 
 class TestUser implements UserHost {
+  String uid = 'me';
+  @override
+  RoseUser get self => RoseUser(uid: uid, name: '我');
   final users = <String, RoseUser>{};
 
   @override
@@ -543,6 +546,13 @@ class TestPipelines implements RosePipelines {
 
 class TestContext implements RoseContext {
   TestContext(this.host);
+  late void Function() tick;
+  @override
+  Disposable every(Duration period, void Function() callback) {
+    tick = callback;
+    return Disposable.empty;
+  }
+
   final _hooks = <String, Object>{};
   final invalidations = <String>[];
   @override

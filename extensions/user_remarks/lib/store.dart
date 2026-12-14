@@ -4,18 +4,22 @@ import 'package:rose_ext/rose_ext.dart';
 import 'remarks.dart';
 import 'forge_adapter.dart';
 
-const String remarksStorageKey = 'remarks.v1';
-
-// New plugin-owned slot. Never write to the Forge file or browser storage.
-const String migrationBackupKey = 'remarks.backup.beforeImport.v1';
-
 class RemarksStore extends ChangeNotifier {
-  RemarksStore(this._storage) {
+  final String owner;
+  final String Function() currentOwner;
+  String get remarksStorageKey => 'book:$owner';
+  String get migrationBackupKey => 'beforeImport:$owner';
+  String get originalKey => 'beforeUpgrade120:$owner';
+  int mode = 0;
+  RemarksStore(this._storage, this.owner, this.currentOwner) {
+    if (!validUid(owner)) return;
     try {
       final raw = _storage.get<Object?>(remarksStorageKey);
       if (raw != null) {
         if (raw is! String) throw const FormatException('Unexpected type');
-        _remarks = decodeRemarks(raw);
+        final book = readBook(raw);
+        _remarks = book.rows;
+        mode = book.mode;
         _saved = raw;
       }
     } catch (_) {
@@ -30,10 +34,16 @@ class RemarksStore extends ChangeNotifier {
   bool _saving = false;
   bool loadFailed = false;
 
-  bool get active => _active;
+  bool get active => _active && validUid(owner) && currentOwner() == owner;
+  Future<String?> nextMode() async {
+    final error = _writeError();
+    if (error != null) return error;
+    return await _commit(_remarks, newMode: (mode + 1) % 3);
+  }
+
   Iterable<UserRemark> get entries => _remarks.values;
 
-  UserRemark? find(String uid) => _remarks[uid];
+  UserRemark? find(String uid) => active ? _remarks[uid] : null;
   String exportJson() => encodeRemarks(_remarks);
 
   Future<String?> change({
@@ -85,18 +95,24 @@ class RemarksStore extends ChangeNotifier {
     return await _commit(updated, backup: true);
   }
 
-  String? backupJson() => _storage.get<String>(migrationBackupKey);
+  String? backupJson([bool original = false]) =>
+      _storage.get<String>(original ? originalKey : migrationBackupKey);
 
-  Future<String?> restore(String selected, String expected) async {
+  Future<String?> restore(
+    String selected,
+    String expected, [
+    bool original = false,
+  ]) async {
     final error = _writeError();
     if (error != null) return error;
-    if (expected != exportJson() || selected != backupJson())
+    if (expected != exportJson() || selected != backupJson(original))
       return '备注或备份已变化，请重试。';
-    return await _commit(decodeRemarks(selected));
+    final old = readBook(selected);
+    return await _commit(old.rows, newMode: old.mode);
   }
 
   String? _writeError() {
-    if (!_active) return '扩展已停用。';
+    if (!active) return '账号已变化或扩展已停用。';
     if (loadFailed) return '本地备注读取失败，已暂停写入以保留原数据。';
     if (_saving) return '正在保存，请稍后重试。';
     return null;
@@ -105,18 +121,26 @@ class RemarksStore extends ChangeNotifier {
   Future<String?> _commit(
     Map<String, UserRemark> updated, {
     bool backup = false,
+    int? newMode,
   }) async {
-    if (updated.length > maxRemarks) return '最多可存储 1000 条备注。';
+    if (updated.length > maxRemarks && updated.length > _remarks.length)
+      return '最多可存储 1000 条备注。';
     _saving = true;
     try {
-      final encoded = encodeRemarks(updated);
+      final encoded = writeBook(updated, newMode ?? mode);
+      if (encoded.length > 1000000) return '备注已达到容量上限。';
+      if (_saved != null && _storage.get<Object?>(originalKey) == null) {
+        await _storage.set(originalKey, _saved);
+        if (!active || _storage.get<Object?>(originalKey) != _saved)
+          return '升级备份校验失败，已停止写入。';
+      }
       if (_storage.get<Object?>(remarksStorageKey) != _saved)
         return '本机数据已变化，请重新加载扩展。';
       if (backup) {
-        final previous = exportJson();
+        final previous = _saved ?? writeBook(_remarks, mode);
         try {
           await _storage.set(migrationBackupKey, previous);
-          if (!_active) return '扩展已停用。';
+          if (!active) return '账号已变化或扩展已停用。';
           if (backupJson() != previous) return '备份校验失败，已取消导入。';
         } catch (_) {
           return '备份失败，已取消导入。请检查存储空间。';
@@ -126,8 +150,9 @@ class RemarksStore extends ChangeNotifier {
       }
       await _storage.set(remarksStorageKey, encoded);
       _saved = encoded;
-      if (!_active) return '扩展已停用。';
+      if (!active) return '账号已变化或扩展已停用。';
       _remarks = updated;
+      mode = newMode ?? mode;
     } catch (_) {
       return '备注写入失败，请重试。';
     } finally {

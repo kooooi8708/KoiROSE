@@ -1,12 +1,13 @@
 {
-  "id": "community.user-remarks",
-  "name": "用户昵称备注",
-  "version": "1.2.0-beta.2",
+  "id": "koi.remark",
+  "name": "用户备注",
+  "version": "1.2.0",
   "api": "^1.2.0",
   "description": "按 UID 在本机显示备注昵称，支持用户菜单、资料卡、备注管理和旧版迁移。",
   "author": "Community",
   "icon": "label",
   "entry": "plugin.evc",
+  "platforms": ["windows","android"],
   "permissions": [
     "message.read",
     "message.send",

@@ -1,9 +1,10 @@
-# KoiRemark 1.2.0-beta.2 旧版备注迁移
+# KoiRemark 1.2.0 旧版备注迁移
 
-## 先核对扩展 ID
+KoiRemark 1.2.0 沿用 koi.remark。1.0.1 用户请先导出备份，直接更新，不要卸载。按账号读取原备注和显示模式，首次改写已有数据前保存快照。支持昵称备注、菜单编辑、资料卡原昵称和三种显示模式。
 
-- 初始源码包是 `community.user-remarks` 1.0.0。本次安装包沿用该 ID，版本为 1.2.0-beta.2。升级前先在备注管理导出一份 JSON 留存，勿卸载旧版或清空数据。
-- 之前的 `KoiRemark-v1.0.1.rosex` 是 `koi.remark`。两者在宿主中是独立扩展，不共享备注、备份或设置。若需要继续使用 1.0.1 的按账号备注和昵称钩子，直接使用下方的离线工具和该插件原有的「导入 JSON」。安装本包不会自动迁移另一个扩展的私有数据。
+使用 community.user-remarks 的 Beta 用户请先导出 JSON，停用 Beta，在正式版对应账号下选择「导入」。确认数据完整后再移除 Beta。
+
+新增消息读取、发送和房间读取权限。可选的「从旧版导入」仅在确认后向自己发送请求，在线 iiroseForge 会通过蔷薇服务器返回完整漫游配置。也可使用离线 JSON。支持 Windows 和 Android，要求宿主扩展 API ^1.2.0。
 
 ## 同设备在线拉取（测试功能）
 
@@ -30,7 +31,7 @@
 {"userRemark":{"001":"同学","1":"同事"}}
 ```
 
-确认新增、重复和异常条数后再导入。UID 按字符串精确匹配，区分大小写和前导零，已有备注保留。备注为空、包含控制符或超过 128 个 UTF-16 码元的行跳过。重复 JSON 键和合并后超过 1000 条的批次整体拒绝。旧数据没有原昵称，初始保存为空。输入上限为 200 万个 UTF-16 码元。
+确认新增、重复和异常条数后再导入。UID 按字符串精确匹配，区分大小写和前导零，已有备注保留。备注为空、包含控制符或超过 200 个 UTF-16 码元的行跳过。重复 JSON 键和合并后超过 1000 条的批次整体拒绝。旧数据没有原昵称，初始保存为空。输入上限为 200 万个 UTF-16 码元。
 
 每次旧版迁移和普通 JSON 合并前自动写入一份本机快照并回读校验。备份失败则停止。原有「导入」仍接受本插件导出的版本 1 JSON，同 UID 按原逻辑覆盖，请勿和「从旧版导入」混用。「恢复备份」会在确认后替换整本备注，包括导入后新做的修改。只保留最近一次导入前快照，后续导入会更新它。普通编辑不会更新此快照。宿主未提供跨键原子事务，主写入失败时备份可能已更新。
 
@@ -38,15 +39,15 @@
 
 - [旧版加载器](https://qwq0.github.io/iiroseForge/l.js) 指向 [主程序](https://qwq0.github.io/iiroseForge/iiroseForge.js)。静态检查发现 `localStorage.getItem("iiroseForge")`、`localStorage.setItem("iiroseForge", ...)`、`je.roaming.userRemark[e.uid]`，以及本地服务读取 `roamingConfig.json`。备注位于 JSON 根字段 `userRemark`，键是被备注者 UID，值是字符串。没有按当前登录者 UID 嵌套的结构。`iiroseForgeLocal` 保存本地开关。主程序 SHA-256 为 `5e08ff380d3019e364ecf579cc872d063dd42656a1123e91e679d26aead10c60`。
 - [当前附带的 SDK 1.3.0](../../packages/rose_ext/lib/src/rose_host.dart) 和 [官方 SDK 1.3.0](https://github.com/KoiROSE-Open-Source/KoiROSE/tree/cba800df0b362d01d4e61881945d006e94ddcddf/packages/rose_ext) 均未对插件提供浏览器站点存储入口。Windows 扩展不能任意读取浏览器配置目录，Android 还受应用沙箱隔离。新版的 Hooks.pickFile 是宿主服务拦截点。文件选择由独立离线工具完成。宿主私有目录与浏览器、下载目录、Forge 本地服务的目录不同。
-- 写入仍通过 RemarksStore 和 StorageHost.set 使用原键 `remarks.v1`，保留 `koirose-user-remarks` 版本 1 的 uid、remark、originalName。新键 `remarks.backup.beforeImport.v1` 仅用于本插件备份。离线导入不发送私信。源码版只有本机持久化和 JSON 导入导出。可用原导出文件手动跨设备转移，没有找到自动同步接口，未验证第三方同步工具。
+- 本机按账号读写 book:UID。beforeUpgrade120:UID 保存首次改写前快照，beforeImport:UID 保存最近一次导入前快照。恢复操作将替换当前账号的备注和显示模式。
 - 真实 Windows / Android 客户端侧载、实际登录和跨设备操作尚未实测。建议分别验证空数据、重复导入、重启持久化、恢复以及另一设备的 JSON 往返。
 
 ## 验证
 
-使用 README 指定的 Flutter 3.50.2、Dart 3.14.2、锁定依赖和自带绑定表打包。原测试及新增测试共 14 项，使用模拟宿主。另可从完整源码压缩包解压后的项目根执行以下命令复核编译结果和离线工具。浏览器测试需要 Node.js、Playwright 和 /usr/bin/chromium，使用内存页面及模拟文件。
+使用 README 指定的 Flutter 3.50.2、Dart 3.14.2、锁定依赖和自带绑定表打包。原测试及新增测试共 16 项，使用模拟宿主。另可从完整源码压缩包项目根执行以下命令复核编译结果和离线工具。浏览器测试需要 Node.js、Playwright 和 /usr/bin/chromium，使用内存页面及模拟文件。
 
 ```sh
-dart run tool/check_migration.dart extensions/user_remarks/build/community.user-remarks-1.2.0-beta.2.rosex
+dart run tool/check_migration.dart extensions/user_remarks/build/koi.remark-1.2.0.rosex
 cd offline
 sh build.sh
 node export-test.cjs

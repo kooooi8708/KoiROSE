@@ -30,10 +30,9 @@ class Files extends TestStorage {
   @override
   Future<void> set(String key, Object? value) async {
     writes.add(key);
-    if (key == migrationBackupKey && failed) throw StateError('disk full');
+    if (key == 'beforeImport:me' && failed) throw StateError('disk full');
     await super.set(key, value);
-    if (key == migrationBackupKey && changed)
-      values[remarksStorageKey] = 'other';
+    if (key == 'beforeImport:me' && changed) values['book:me'] = 'other';
   }
 }
 
@@ -83,7 +82,7 @@ void main() {
       expect(() => ForgeAdapter.preview(input, []), throwsFormatException);
     }
     final bad = jsonEncode({
-      'userRemark': {'': 'x', ' a': 'b', 'x': 'a\nb', 'z': 'c' * 129},
+      'userRemark': {'': 'x', ' a': 'b', 'x': 'a\nb', 'z': 'c' * 201},
     });
     expect(ForgeAdapter.preview(bad, []).invalid, 4);
   });
@@ -91,7 +90,7 @@ void main() {
     'backup failure, changed data and stale preview cannot overwrite records',
     () async {
       final files = Files();
-      final store = RemarksStore(files);
+      final store = RemarksStore(files, 'me', () => 'me');
       final before = store.exportJson();
       final p = ForgeAdapter.preview(sample, store.entries);
       files.failed = true;
@@ -100,15 +99,15 @@ void main() {
       files.failed = false;
       files.changed = true;
       expect(await store.migrate(p, before), contains('变化'));
-      expect(files.values[remarksStorageKey], 'other');
+      expect(files.values['book:me'], 'other');
       expect(await store.migrate(p, 'old'), contains('变化'));
-      expect(files.writes, [migrationBackupKey, migrationBackupKey]);
+      expect(files.writes, ['beforeImport:me', 'beforeImport:me']);
       store.dispose();
     },
   );
   test('capacity checked before backup', () async {
     final files = Files();
-    final store = RemarksStore(files);
+    final store = RemarksStore(files, 'me', () => 'me');
     final raw = jsonEncode({
       'userRemark': {for (int i = 0; i <= maxRemarks; i++) '$i': 'x'},
     });
@@ -129,10 +128,10 @@ void main() {
             : const Size(360, 740);
         addTearDown(tester.view.reset);
         final host = Host();
-        final before = encodeRemarks({
+        final before = writeBook({
           '001': const UserRemark('001', '本机', '姓名'),
-        });
-        host.storage.values[remarksStorageKey] = before;
+        }, 0);
+        host.storage.values['book:me'] = before;
         if (auto) host.storage.source = sample;
         final ctx = TestContext(host);
         createPlugin().activate(ctx);
@@ -169,8 +168,12 @@ void main() {
         host.ui.approve = true;
         await tester.tap(find.text('预览导入'));
         await tester.pumpAndSettle();
-        expect(host.storage.writes, [migrationBackupKey, remarksStorageKey]);
-        final reloaded = RemarksStore(host.storage);
+        expect(host.storage.writes, [
+          'beforeUpgrade120:me',
+          'beforeImport:me',
+          'book:me',
+        ]);
+        final reloaded = RemarksStore(host.storage, 'me', () => 'me');
         expect(reloaded.find('001')?.remark, '本机');
         expect(reloaded.find('1')?.remark, '甲');
         expect(reloaded.backupJson(), before);
@@ -180,7 +183,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('恢复备份'));
         await tester.pumpAndSettle();
-        expect(host.storage.values[remarksStorageKey], before);
+        expect(host.storage.values['book:me'], before);
         expect(host.storage.source, auto ? sample : null);
       },
     );
